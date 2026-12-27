@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__NAME__</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; height: 100dvh; display: grid; grid-template-rows: 1fr auto; font: 15px/1.4 system-ui, sans-serif; background: #7e8454; color: #1d1f12; }
+  canvas { width: 100%; height: 100%; display: block; min-height: 0; }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 12px 16px; background: #efeadb; }
+  button { font: inherit; padding: 6px 14px; border: 1px solid #1d1f1255; border-radius: 6px; background: #fff; color: inherit; cursor: pointer; }
+  button:hover { background: #f6f2e6; }
+  button:focus-visible { outline: 2px solid #1d1f12; outline-offset: 2px; }
+  label { margin-left: auto; }
+</style>
+<canvas></canvas>
+<nav><span>Arrows or A and D to walk, Shift to run</span><label>Ground <input type="color" value="#7e8454"></label></nav>
+<script>
+const data = __DATA__, sheet = new Image()
+sheet.src = "__SHEET__"
+const { frames, meta: { frameTags, puppet } } = data
+const clips = Object.fromEntries(frameTags.map(tag => [tag.name, frames.slice(tag.from, tag.to + 1)]))
+const canvas = document.querySelector("canvas"), pen = canvas.getContext("2d"), nav = document.querySelector("nav")
+const keys = new Set()
+let once = null, since = 0, at = 0, side = 1, cycle = puppet.rest, still = 0, last = 0, ground = "#7e8454"
+
+const play = name => { if (once?.name !== name) { once = { name, held: name === "fall" }; since = 0 } }
+for (const name of Object.keys(clips).filter(name => !["idle", "walk", "run"].includes(name))) {
+  const button = document.createElement("button")
+  button.textContent = name
+  button.onclick = () => { once = null; play(name); button.blur() }
+  nav.querySelector("label").before(button)
+}
+document.querySelector("input").oninput = event => ground = event.target.value
+addEventListener("keydown", event => { keys.add(event.key.toLowerCase()); if (event.key === " " && clips.attack) { play("attack"); event.preventDefault() } })
+addEventListener("keyup", event => keys.delete(event.key.toLowerCase()))
+addEventListener("blur", () => keys.clear())
+
+// The drawing of a moment, for a clip that goes with the time
+function by(clip, time, again) {
+  const whole = clip.reduce((sum, frame) => sum + frame.duration, 0)
+  time = again ? time % whole : Math.min(time, whole - 1)
+  return clip.find(frame => (time -= frame.duration) < 0) ?? clip.at(-1)
+}
+
+function tick(now) {
+  const passed = Math.min(50, now - last)
+  last = now
+  since += passed
+  const way = (keys.has("arrowright") || keys.has("d")) - (keys.has("arrowleft") || keys.has("a"))
+  let frame
+  if (once) {
+    frame = by(clips[once.name], since, false)
+    const ends = clips[once.name].reduce((sum, one) => sum + one.duration, 0)
+    if (since > ends && (!once.held || way)) { once = null; still = 0 }
+  } else if (way && (clips.walk || clips.run)) {
+    const gait = (keys.has("shift") && clips.run) || !clips.walk ? "run" : "walk"
+    const far = puppet.speed[gait] * passed / 1000
+    side = -way
+    at += way * far
+    cycle = (cycle + far / puppet.stride[gait]) % 1 // the distance chooses the drawing, so the feet do not slide
+    frame = clips[gait][Math.floor(cycle * clips[gait].length)]
+    still = 0
+  } else {
+    cycle = puppet.rest
+    still += passed
+    frame = clips.idle ? by(clips.idle, still, true) : frames[0]
+  }
+
+  const dots = devicePixelRatio, wide = canvas.clientWidth, tall = canvas.clientHeight
+  if (canvas.width !== Math.round(wide * dots)) canvas.width = Math.round(wide * dots)
+  if (canvas.height !== Math.round(tall * dots)) canvas.height = Math.round(tall * dots)
+  pen.setTransform(dots, 0, 0, dots, 0, 0)
+  pen.fillStyle = ground
+  pen.fillRect(0, 0, wide, tall)
+  const zoom = Math.max(1, Math.floor(Math.min(wide / frame.frame.w, tall / frame.frame.h) * 0.8)), line = Math.round(tall * 0.78)
+  pen.strokeStyle = "#0004"
+  pen.lineWidth = zoom
+  for (let i = 0; i < 40; i++) { // marks on the ground, to see it going by
+    const x = (((i * 197 - at * zoom) % (wide + 200)) + wide + 200) % (wide + 200) - 100, y = line + (i * 53 % 60 - 22)
+    pen.beginPath(); pen.moveTo(x, y); pen.lineTo(x + 6 + i % 5 * 3, y); pen.stroke()
+  }
+  pen.save()
+  pen.translate(Math.round(wide / 2), line)
+  pen.scale(side * zoom, zoom)
+  const { x, y, w, h } = frame.frame
+  pen.drawImage(sheet, x, y, w, h, -puppet.feet[0], -puppet.feet[1], w, h)
+  pen.restore()
+  requestAnimationFrame(tick)
+}
+sheet.decode().then(() => requestAnimationFrame(tick))
+</script>
+</html>
